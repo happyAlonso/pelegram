@@ -118,7 +118,7 @@ public class FileLoaderPriorityQueue {
         int activeCount = 0;
         int lastPriority = 0;
         boolean pauseAllNextOperations = false;
-        int max = type == TYPE_LARGE ? MessagesController.getInstance(currentAccount).largeQueueMaxActiveOperations : MessagesController.getInstance(currentAccount).smallQueueMaxActiveOperations;
+        int max = type == TYPE_LARGE ? MessagesController.getInstance(currentAccount).config.largeQueueMaxActiveOperations.get() : MessagesController.getInstance(currentAccount).config.smallQueueMaxActiveOperations.get();
         // pelegram: fewer parallel operations while everything shares one tunnel, or while the heap
         // is tight - the in-flight chunk buffers are what pile up when the link cannot drain them.
         max = MemoryGuard.limitConcurrentDownloads(max, type == TYPE_LARGE);

@@ -78,7 +78,7 @@ the connection and paste the resulting `vpn://...` key into pelegram. A raw `awg
 
 ## Status
 
-- Based on official Telegram **13.2.2** (TL layer 233), kept current with periodic rebases onto upstream.
+- Based on official Telegram **13.4.6** (TL layer 237), kept current with periodic rebases onto upstream.
 - Embedded sing-box core, key parsing, the key management UI, and connect/disconnect wiring are
   integrated and shipping.
 - Calls, the in-app browser, auto-switch between keys, reconnect throttling, background push, and
@@ -140,10 +140,17 @@ the connection and paste the resulting `vpn://...` key into pelegram. A raw `awg
     connection after a failed proxy, so while the tunnel is down such a request can go direct.
   - A subscription link is downloaded direct when no working tunnel exists, because that is the
     only way to fetch new servers. Everything else waits for the tunnel.
-- **Calls while the VPN is on use tgcalls versions 7.0.0 to 13.0.0 only.** Those are the engine
-  that relays call media through the SOCKS5 proxy. The newer engines (14, 18, 19) and the old ones
-  (2.7.7, 5.0.0) would send media direct. A peer that offers none of 7 to 13 cannot be called with
-  the VPN on. Group calls through the tunnel are new in 1.6.0 and need testing in real calls.
+- **Calls while the VPN is on use tgcalls versions 7, 8, 9, 12 and 13 only.** Those are the engine
+  that relays call media through the SOCKS5 proxy. Versions 10 and 11 run on WebRTC's own
+  PeerConnection and would send media direct. A peer that offers none of the five cannot be called
+  with the VPN on. Group calls and live stories have the same split: upstream moved them to the
+  PeerConnection engine in 13.4, and pelegram keeps them on the earlier one while the VPN is on.
+- **Calls in the tunnel use UDP relays only.** Up to 1.6.1 a TCP relay in Telegram's server list
+  was dialed direct, past the VPN. Since 1.7.0 it is skipped, so a call fails if Telegram offers
+  nothing but TCP relays.
+- **Telegram's Rust network engine is off.** Since 13.4 the server can move an account to it. It
+  opens its own sockets and skips pelegram's reconnect and dead-address work in `Connection.cpp`,
+  so `ConnectionsManager` always answers no.
 - **One AmneziaWG key on two devices.** A WireGuard server keeps one session per key, so two clients
   on the same key keep taking the session from each other, and the tunnel goes silent about 20 seconds
   after each handshake. No client-side change can fix that. pelegram detects it, marks the server
@@ -154,20 +161,22 @@ the connection and paste the resulting `vpn://...` key into pelegram. A raw `awg
 Requirements: Android SDK (compile SDK 36), NDK `27.2.12479018`, JDK 17, and Go (for building the
 tunnel core). See `VPN_FEATURE_PLAN.md` for the full design and integration notes.
 
-1. **Fetch the submodules.** Upstream keeps ffmpeg, dav1d, libvpx, libyuv, openh264, ogg/opus/opusfile,
-   boringssl, abseil, tdlib, wamr, tlottie, jlatexmath, boost-regex, libprisma, wallet-engine, twidget,
-   widget-sandbox and the androidx media3 player module (`TMessagesProj_Modules/media`) as git
-   submodules. widget-sandbox has a nested QuickJS submodule, so the fetch must be recursive:
+1. **Fetch the submodules.** Upstream keeps WebRTC, libsrtp, sframe, ffmpeg, dav1d, libvpx, libyuv,
+   openh264, ogg/opus/opusfile, boringssl, abseil, tdlib, tlottie, tinylid, jlatexmath, boost-regex,
+   libprisma, wallet-engine, twidget, nova-safe, widget-sandbox and the androidx media3 player module
+   (`TMessagesProj_Modules/media`) as git submodules. widget-sandbox has a nested QuickJS submodule,
+   so the fetch must be recursive:
    ```
    git submodule update --init --recursive --depth=1
    ```
    The prebuilt static libraries under `TMessagesProj/jni/prebuild/lib/<abi>` are committed, so most
-   submodules only supply headers. Three are compiled: `TMessagesProj_Modules/media` (Gradle includes
-   it from `settings.gradle`), `abseil` and `jlatexmath`. The rest, `wamr` included, are read for
-   headers, so none can be skipped. Upstream also turned tgcalls into a submodule in 13.0
-   (`TMessagesProj/jni/tgcalls`). pelegram keeps it as plain files instead, at upstream's pinned commit
-   plus the call-routing changes (`tgcalls/v2/Socks5UdpSocket`, `ReflectorPort`,
-   `NativeNetworkingImpl`), so that directory needs no fetch.
+   submodules only supply headers. WebRTC, libsrtp, sframe, abseil, jlatexmath and media3 are
+   compiled. Three can be skipped, because only their prebuilt libraries are used: `tinyasr` (a 1.7 GB
+   repository), `third_party/sqlite` and `mtproto-engine`. Upstream also turned tgcalls into a
+   submodule in 13.0 (`TMessagesProj/jni/tgcalls`). pelegram keeps its sources as plain files instead,
+   at upstream's pinned commit plus the call-routing changes (`Socks5UdpSocket` and
+   `NativeNetworkingImpl` in `tgcalls/v2`, `GroupNetworkManager` in `tgcalls/group`), so that
+   directory needs no fetch.
 2. **Provide your own api_id / api_hash.** pelegram reads them at build time from a gitignored
    `secrets/` directory at the repo root so they never land in source control:
    ```

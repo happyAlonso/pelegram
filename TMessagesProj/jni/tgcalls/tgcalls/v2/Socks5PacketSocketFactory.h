@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "api/environment/environment.h"
 #include "api/packet_socket_factory.h"
 #include "api/async_dns_resolver.h"
 #include "rtc_base/socket_address.h"
@@ -13,16 +14,38 @@
 
 namespace tgcalls {
 
-// pelegram: wraps a PacketSocketFactory so every UDP socket is relayed through the
+// pelegram: never answers, so a call in the VPN cannot look up a name past the tunnel
+class UnansweredDnsResolver : public webrtc::AsyncDnsResolverInterface, public webrtc::AsyncDnsResolverResult {
+public:
+    virtual void Start(const webrtc::SocketAddress &addr, absl::AnyInvocable<void()> callback) override {
+    }
+
+    virtual void Start(const webrtc::SocketAddress &addr, int family, absl::AnyInvocable<void()> callback) override {
+    }
+
+    virtual const webrtc::AsyncDnsResolverResult &result() const override {
+        return *this;
+    }
+
+    virtual bool GetResolvedAddress(int family, webrtc::SocketAddress *addr) const override {
+        return false;
+    }
+
+    virtual int GetError() const override {
+        return -1;
+    }
+};
+
+// pelegram: the socket factory of a call in the VPN, every UDP socket is relayed through the
 // local SOCKS5 proxy via UDP ASSOCIATE. This is how a call reaches Telegram's
 // reflectors (1:1, NativeNetworkingImpl) and group call servers (GroupNetworkManager)
 // through the embedded VPN: they answer UDP, so we keep the media UDP and tunnel
-// it, instead of a TCP CONNECT tunnel they ignore. TCP sockets and DNS go to the
-// wrapped implementation, so a proxied caller must disable TCP candidates
-class Socks5PacketSocketFactory : public rtc::PacketSocketFactory {
+// it, instead of a TCP CONNECT tunnel they ignore. TCP and connected UDP sockets would
+// go past the proxy, so they are refused and the candidate fails. Host names are not
+// resolved for the same reason, Telegram sends its call servers as addresses
+class Socks5PacketSocketFactory : public webrtc::PacketSocketFactory {
 public:
-    Socks5PacketSocketFactory(std::unique_ptr<rtc::PacketSocketFactory> impl, rtc::SocketFactory *socketFactory, rtc::SocketAddress proxyAddress) :
-    _impl(std::move(impl)),
+    Socks5PacketSocketFactory(webrtc::SocketFactory *socketFactory, webrtc::SocketAddress proxyAddress) :
     _socketFactory(socketFactory),
     _proxyAddress(proxyAddress) {
     }
@@ -30,25 +53,28 @@ public:
     virtual ~Socks5PacketSocketFactory() {
     }
 
-    virtual rtc::AsyncPacketSocket *CreateUdpSocket(const rtc::SocketAddress& address, uint16_t min_port, uint16_t max_port) override {
-        return rtc::Socks5UdpSocket::Create(_socketFactory, address, _proxyAddress);
+    virtual std::unique_ptr<webrtc::AsyncPacketSocket> CreateUdpSocket(const webrtc::Environment &env, const webrtc::SocketAddress &address, uint16_t min_port, uint16_t max_port) override {
+        return webrtc::Socks5UdpSocket::Create(env, _socketFactory, _proxyAddress);
     }
 
-    virtual rtc::AsyncListenSocket *CreateServerTcpSocket(const rtc::SocketAddress &local_address, uint16_t min_port, uint16_t max_port, int opts) override {
-        return _impl->CreateServerTcpSocket(local_address, min_port, max_port, opts);
+    virtual std::unique_ptr<webrtc::AsyncListenSocket> CreateServerTcpSocket(const webrtc::Environment &env, const webrtc::SocketAddress &local_address, uint16_t min_port, uint16_t max_port, int opts) override {
+        return nullptr;
     }
 
-    virtual rtc::AsyncPacketSocket *CreateClientTcpSocket(const rtc::SocketAddress &local_address, const rtc::SocketAddress& remote_address, const rtc::ProxyInfo& proxy_info, const std::string &user_agent, const rtc::PacketSocketTcpOptions& tcp_options) override {
-        return _impl->CreateClientTcpSocket(local_address, remote_address, proxy_info, user_agent, tcp_options);
+    virtual std::unique_ptr<webrtc::AsyncPacketSocket> CreateClientTcpSocket(const webrtc::Environment &env, const webrtc::SocketAddress &local_address, const webrtc::SocketAddress &remote_address, const webrtc::PacketSocketTcpOptions &tcp_options) override {
+        return nullptr;
+    }
+
+    virtual std::unique_ptr<webrtc::AsyncPacketSocket> CreateClientUdpSocket(const webrtc::Environment &env, const webrtc::SocketAddress &local_address, const webrtc::SocketAddress &remote_address, uint16_t min_port, uint16_t max_port, const webrtc::PacketSocketTcpOptions &options) override {
+        return nullptr;
     }
 
     virtual std::unique_ptr<webrtc::AsyncDnsResolverInterface> CreateAsyncDnsResolver() override {
-        return _impl->CreateAsyncDnsResolver();
+        return std::make_unique<UnansweredDnsResolver>();
     }
 private:
-    std::unique_ptr<rtc::PacketSocketFactory> _impl;
-    rtc::SocketFactory *_socketFactory = nullptr;
-    rtc::SocketAddress _proxyAddress;
+    webrtc::SocketFactory *_socketFactory = nullptr;
+    webrtc::SocketAddress _proxyAddress;
 };
 
 } // namespace tgcalls

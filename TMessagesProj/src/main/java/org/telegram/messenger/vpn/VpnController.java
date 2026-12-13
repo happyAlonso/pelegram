@@ -522,8 +522,8 @@ public class VpnController implements SingBoxManager.StateListener {
 
     /**
      * tgcalls versions whose engine (InstanceV2Impl) relays call media through the SOCKS5 proxy
-     * (Socks5UdpSocket). The others ignore the proxy and would send media direct: 2.7.7 and 5.0.0
-     * (InstanceImpl, TCP only), 10/11/14 (InstanceV2ReferenceImpl / CompatImpl), 18/19 (Pump).
+     * (Socks5UdpSocket). The others ignore the proxy and would send media direct: 10 and 11
+     * (InstanceV2ReferenceImpl), and 14, 18 and 19, which the Android app does not register.
      */
     public static final List<String> TUNNEL_CALL_VERSIONS = java.util.Arrays.asList("13.0.0", "12.0.0", "9.0.0", "8.0.0", "7.0.0");
 
