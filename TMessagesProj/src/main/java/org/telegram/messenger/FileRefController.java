@@ -479,7 +479,22 @@ public class FileRefController extends BaseController {
                 }
             }
         }
+        if (cachedResult != null && !requester.completed) {
+            // onRequestComplete dropped this requester from both lists, so the server's answer would
+            // reach nobody and a download would hold its place in the queue until the app restarts
+            addRequester(locationRequester, locationKey, requester);
+            addRequester(parentRequester, parentKey, requester);
+        }
         requestReferenceFromServer(parentObject, locationKey, parentKey, args);
+    }
+
+    private static void addRequester(HashMap<String, ArrayList<Requester>> requesters, String key, Requester requester) {
+        ArrayList<Requester> arrayList = requesters.get(key);
+        if (arrayList == null) {
+            arrayList = new ArrayList<>();
+            requesters.put(key, arrayList);
+        }
+        arrayList.add(requester);
     }
 
     private String getObjectString(Object parentObject) {
@@ -1494,6 +1509,9 @@ public class FileRefController extends BaseController {
             if (result != null) {
                 if (onUpdateObjectReference(requester, result, locationReplacement != null ? locationReplacement[0] : null, fromCache)) {
                     found = true;
+                } else if (fromCache) {
+                    // the cached answer holds the reference that has just expired, nothing was delivered
+                    requester.completed = false;
                 }
             } else {
                 sendErrorToObject(requester.args, 1);

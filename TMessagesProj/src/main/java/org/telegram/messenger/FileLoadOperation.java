@@ -255,6 +255,9 @@ public class FileLoadOperation {
     private boolean reuploadingCdn;
     protected boolean requestingReference;
     private boolean requestedReference;
+    // file reference refreshes in a row without a single chunk in between
+    private static final int MAX_REFERENCE_REQUESTS = 3;
+    private int referenceRequestsCount;
     private RandomAccessFile fileReadStream;
     private byte[] cdnCheckBytes;
     private boolean requestingCdnOffsets;
@@ -1401,7 +1404,13 @@ public class FileLoadOperation {
     }
 
     private void cancelOnStage(boolean deleteFiles) {
-        if (state != stateFinished && state != stateFailed) {
+        if (requestingReference && state == stateDownloading) {
+            // No request is in flight now, so cancelRequests() would never call back, and the late
+            // reference would start this operation again next to the new one for the same file.
+            // The queue has already dropped this one, so it ends here.
+            cleanup();
+            state = stateCanceled;
+        } else if (state != stateFinished && state != stateFailed) {
             state = stateCancelling;
             cancelRequests(() -> {
                 if (state == stateCancelling) {
@@ -2285,6 +2294,15 @@ public class FileLoadOperation {
             return;
         }
         clearOperation(null, false, false);
+        if (referenceRequestsCount >= MAX_REFERENCE_REQUESTS) {
+            // every new reference expires at once: fail and free the place in the queue
+            FileLog.e("debug_loading: " + cacheFileFinal.getName() + " file reference expired after " + referenceRequestsCount + " refreshes, giving up");
+            if (state != stateCanceled) {
+                onFail(false, 0);
+            }
+            return;
+        }
+        referenceRequestsCount++;
         requestingReference = true;
         requestedReference = true;
         if (parentObject instanceof MessageObject) {
@@ -2668,6 +2686,7 @@ public class FileLoadOperation {
                     }
                 } else {
                     if (response instanceof TLRPC.TL_upload_file) {
+                        referenceRequestsCount = 0;
                         requestInfo.response = (TLRPC.TL_upload_file) response;
                     } else if (response instanceof TLRPC.TL_upload_webFile) {
                         requestInfo.responseWeb = (TLRPC.TL_upload_webFile) response;
